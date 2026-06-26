@@ -25,10 +25,15 @@ export function parseDmSyncModeOption(
 	value: string | undefined,
 ): DirectMessagesSyncMode | undefined {
 	const normalized = (value ?? "bird").trim().toLowerCase();
-	if (normalized === "auto" || normalized === "bird" || normalized === "xurl") {
+	if (
+		normalized === "auto" ||
+		normalized === "bird" ||
+		normalized === "xurl" ||
+		normalized === "playwright"
+	) {
 		return normalized;
 	}
-	printError("--mode must be auto, bird, or xurl");
+	printError("--mode must be auto, bird, xurl, or playwright");
 	process.exitCode = 1;
 	return undefined;
 }

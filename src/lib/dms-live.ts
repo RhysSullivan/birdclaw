@@ -9,6 +9,10 @@ import { getNativeDb } from "./db";
 import { runEffectPromise } from "./effect-runtime";
 import { liveTransportGateway } from "./live-transport-gateway";
 import {
+	getAuthenticatedPlaywrightAccountEffect,
+	listDirectMessagesViaPlaywrightEffect,
+} from "./playwright-dm";
+import {
 	assertLiveAccountMatches,
 	resolveLiveSyncAccount,
 	type LiveSyncAccount,
@@ -26,7 +30,7 @@ export const DEFAULT_DMS_CACHE_TTL_MS = 2 * 60_000;
 const PREVIEW_MESSAGE_ID_PREFIX = "preview:";
 const XURL_DMS_MAX_RESULTS = 100;
 
-export type DirectMessagesSyncMode = "auto" | "bird" | "xurl";
+export type DirectMessagesSyncMode = "auto" | "bird" | "xurl" | "playwright";
 
 export interface SyncDirectMessagesViaCachedBirdOptions {
 	account?: string;
@@ -60,10 +64,16 @@ function assertXurlLimit(limit: number) {
 }
 
 function parseSyncMode(mode: DirectMessagesSyncMode | undefined) {
-	if (!mode || mode === "bird" || mode === "xurl" || mode === "auto") {
+	if (
+		!mode ||
+		mode === "bird" ||
+		mode === "xurl" ||
+		mode === "auto" ||
+		mode === "playwright"
+	) {
 		return mode ?? "bird";
 	}
-	throw new Error("--mode must be auto, bird, or xurl");
+	throw new Error("--mode must be auto, bird, xurl, or playwright");
 }
 
 function makePreviewMessageId(conversationId: string): string {
@@ -700,7 +710,7 @@ export function syncDirectMessagesViaCachedBirdEffect({
 }: SyncDirectMessagesViaCachedBirdOptions = {}): Effect.Effect<
 	{
 		ok: true;
-		source: "bird" | "cache" | "xurl";
+		source: "bird" | "cache" | "xurl" | "playwright";
 		accountId: string;
 		conversations: number;
 		messages: number;
@@ -743,9 +753,33 @@ export function syncDirectMessagesViaCachedBirdEffect({
 					events: BirdDmEvent[];
 			  }
 			| undefined;
-		let source: "bird" | "xurl" | undefined;
+		let source: "bird" | "xurl" | "playwright" | undefined;
 		if (cacheHit) {
 			payload = cached.value;
+		} else if (parsedMode === "playwright") {
+			const authenticated = yield* getAuthenticatedPlaywrightAccountEffect();
+			assertAuthenticatedBirdAccountMatches({
+				source: "bird",
+				account: resolvedAccount,
+				liveUsername: authenticated.username || resolvedAccount.username,
+				liveExternalUserId: authenticated.id,
+			});
+			accountExternalUserId ??= authenticated.id;
+			if (!resolvedAccount.externalUserId && accountExternalUserId) {
+				persistAccountExternalUserId(
+					db,
+					resolvedAccount.accountId,
+					accountExternalUserId,
+				);
+			}
+			payload = yield* listDirectMessagesViaPlaywrightEffect({
+				maxResults: limit,
+				...(inbox !== "all" ? { inbox } : {}),
+				...(typeof maxPages === "number" ? { maxPages } : {}),
+				...(allPages ? { allPages } : {}),
+				...(typeof pageDelayMs === "number" ? { pageDelayMs } : {}),
+			});
+			source = "playwright";
 		} else {
 			const tryXurl =
 				(parsedMode === "xurl" || parsedMode === "auto") &&
